@@ -167,11 +167,19 @@ const Game = {
       SFX.resume();
       if (this.state === 'playing' && !this.pointerLocked) this.lockPointer();
     });
+    // Capturing the mouse warps the cursor to the centre, and some browsers
+    // report that warp as one huge movement, which spins the camera on the
+    // first frame. Skip the first event after capture and any single jump
+    // too big to be a hand.
+    let skipMove = false;
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === canvas;
+      skipMove = true;
     });
     document.addEventListener('mousemove', e => {
       if (this.pointerLocked && this.state === 'playing') {
+        const jump = Math.abs(e.movementX) > 250 || Math.abs(e.movementY) > 250;
+        if (skipMove || jump) { skipMove = false; return; }
         this.camYaw -= e.movementX * 0.0026;
         this.camPitch = U.clamp(this.camPitch + e.movementY * 0.0020, 0.12, 1.25);
       }
