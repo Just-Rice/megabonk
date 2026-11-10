@@ -183,15 +183,16 @@ const Game = {
     }, { passive: false });
   },
 
-  _readInput() {
+  _readInput(dt) {
     const k = this.keys;
     this.input.up = k['w'] || k['arrowup'] ? 1 : 0;
     this.input.down = k['s'] || k['arrowdown'] ? 1 : 0;
     this.input.left = k['a'] || k['arrowleft'] ? 1 : 0;
     this.input.right = k['d'] || k['arrowright'] ? 1 : 0;
     // keyboard camera turn, for anyone who doesn't want pointer lock
-    if (k['q']) this.camYaw += 2.2 * 0.016;
-    if (k['e']) this.camYaw -= 2.2 * 0.016;
+    // per second, not per frame: on a 120 Hz screen a fixed step turned twice as fast
+    if (k['q']) this.camYaw += 2.2 * dt;
+    if (k['e']) this.camYaw -= 2.2 * dt;
     TouchCtl.apply(this.input);              // thumbstick overrides the keys
   },
 
@@ -415,7 +416,7 @@ const Game = {
     World.update(dt);
 
     if (this.state === 'playing') {
-      this._readInput();
+      this._readInput(dt);
       this.time += dt;
       this.wave = Math.floor(this.time / 30) + 1;
 
@@ -428,8 +429,10 @@ const Game = {
       this._updateCamera(dt);
       UI.updateHud();
 
-      if (this.pendingLevels > 0) this._openLevelUp();
-      else if (!Player.alive) this._gameOver(false);
+      // death first: the kill that levels you up can land on the frame you die,
+      // and a level-up offered to a dead player (heal, Second Wind) saves nothing
+      if (!Player.alive) this._gameOver(false);
+      else if (this.pendingLevels > 0) this._openLevelUp();
       else if (this.time >= this.RUN_LENGTH) this._gameOver(true);
 
     } else if (this.state === 'menu') {
