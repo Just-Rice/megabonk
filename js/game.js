@@ -32,6 +32,8 @@ const Game = {
   input: { up: 0, down: 0, left: 0, right: 0, dash: false, jump: false },
   keys: {},
   pointerLocked: false,
+  _lockPauseAt: -1e9,
+  _selfUnlock: false,
 
   _last: 0,
   _acc: 0,
@@ -53,7 +55,10 @@ const Game = {
     // The post chain owns tone mapping and the sRGB encode. Without it we
     // fall back to the renderer's own ACES + sRGB so colours still land right.
     PostFX.init(this.renderer);
-    PostFX.setSize(window.innerWidth, window.innerHeight);
+    // the post buffers must match the drawing buffer, which is in device
+    // pixels; at CSS size the whole frame was upscaled on HiDPI screens
+    const px0 = this.renderer.getPixelRatio();
+    PostFX.setSize(Math.floor(window.innerWidth * px0), Math.floor(window.innerHeight * px0));
     if (!GFX.q.bloom) {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.0;
@@ -134,14 +139,24 @@ const Game = {
 
     window.addEventListener('keydown', e => {
       const k = e.key.toLowerCase();
+      // Enter and Space on a focused button belong to the button. Handling
+      // them here as well started the run twice (Enter on BONK!) and blocked
+      // Space from pressing RESUME / QUIT on the pause screen.
+      const onButton = e.target && e.target.closest && e.target.closest('button, [role="button"]');
+      if (onButton && this.state !== 'playing' && (k === 'enter' || k === ' ')) return;
       if (this.keys[k]) { if (k === ' ') e.preventDefault(); return; }
       this.keys[k] = true;
       SFX.resume();
 
-      if (k === 'shift') this.input.dash = true;
-      if (k === ' ') { this.input.jump = true; e.preventDefault(); }
+      // only a live run takes dash / jump; otherwise a press on the menu or
+      // the pause screen was banked and fired the moment the run began
+      if (k === 'shift' && this.state === 'playing') this.input.dash = true;
+      if (k === ' ') { if (this.state === 'playing') this.input.jump = true; e.preventDefault(); }
       if (k === 'p' || k === 'escape') {
-        if (this.state === 'playing' || this.state === 'paused') this.togglePause();
+        // an Esc that already paused us by releasing the pointer lock must
+        // not immediately resume again
+        const justPaused = k === 'escape' && performance.now() - this._lockPauseAt < 400;
+        if (!justPaused && (this.state === 'playing' || this.state === 'paused')) this.togglePause();
       }
       if (k === 'm') { SFX.muted = !SFX.muted; UI.toast(SFX.muted ? 'MUTED' : 'UNMUTED', '#3dd6ff'); }
       if (k === 'enter' && this.state === 'menu') this.start();
@@ -168,7 +183,21 @@ const Game = {
       if (this.state === 'playing' && !this.pointerLocked) this.lockPointer();
     });
     document.addEventListener('pointerlockchange', () => {
+      const was = this.pointerLocked;
       this.pointerLocked = document.pointerLockElement === canvas;
+      // Chrome spends the Esc press on leaving pointer lock and never passes
+      // the key to the page, so ESC did not pause as the controls promise.
+      // Losing the lock mid-run is that Esc (or the browser taking the mouse
+      // back), so pause.
+      if (was && !this.pointerLocked) {
+        // our own release (level-up, pause, game over) can arrive a frame
+        // late, after the run has already resumed; that one is not an Esc
+        if (this._selfUnlock) this._selfUnlock = false;
+        else if (this.state === 'playing') {
+          this._lockPauseAt = performance.now();
+          this.togglePause();
+        }
+      }
     });
     document.addEventListener('mousemove', e => {
       if (this.pointerLocked && this.state === 'playing') {
@@ -195,6 +224,12 @@ const Game = {
     TouchCtl.apply(this.input);              // thumbstick overrides the keys
   },
 
+  _releasePointer() {
+    if (!document.pointerLockElement || !document.exitPointerLock) return;
+    this._selfUnlock = true;
+    document.exitPointerLock();
+  },
+
   lockPointer() {
     if (TouchCtl.enabled) return;            // no pointer lock on a touchscreen
     if (this.state !== 'playing') return;
@@ -217,6 +252,8 @@ const Game = {
     this.rerolls = 2;
     this.won = false;
     this.currentPicks = null;
+    this.input.dash = false;
+    this.input.jump = false;
 
     Upgrades.reset();
     Weapons.clearAll();
@@ -250,7 +287,7 @@ const Game = {
     Loot.clear();
     Weapons.clearAll();
     FX.reset();
-    if (document.exitPointerLock) document.exitPointerLock();
+    this._releasePointer();
     UI.hideBoss();
     UI.show('menu');
     UI.showBest();
@@ -262,7 +299,7 @@ const Game = {
     if (this.state === 'playing') {
       this.state = 'paused';
       TouchCtl.release();
-      if (document.exitPointerLock) document.exitPointerLock();
+      this._releasePointer();
       UI.showPause();
     } else if (this.state === 'paused') {
       this.state = 'playing';
@@ -278,7 +315,7 @@ const Game = {
   _openLevelUp() {
     this.state = 'levelup';
     TouchCtl.release();
-    if (document.exitPointerLock) document.exitPointerLock();
+    this._releasePointer();
     this.currentPicks = Upgrades.roll(3);
     UI.showLevelUp(this.currentPicks, c => this._choose(c), this.rerolls);
     SFX.levelup();
@@ -293,12 +330,19 @@ const Game = {
   },
 
   _choose(choice) {
+    // Only a card from the hand on screen counts. The old cards stay in the
+    // DOM for the 60 ms before a stacked level-up opens, and pressing 1-3
+    // in that gap picked from them again and handed out a free upgrade.
+    if (this.state !== 'levelup' || !this.currentPicks || this.currentPicks.indexOf(choice) < 0) return;
+    this.currentPicks = null;
     Upgrades.apply(choice);
     UI.hideLevelUp();
     this.pendingLevels = Math.max(0, this.pendingLevels - 1);
     if (this.pendingLevels > 0) {
       // stack multiple level-ups back to back
-      setTimeout(() => { if (this.state === 'levelup' || this.state === 'playing') this._openLevelUp(); }, 60);
+      setTimeout(() => {
+        if (this.pendingLevels > 0 && (this.state === 'levelup' || this.state === 'playing')) this._openLevelUp();
+      }, 60);
     } else {
       this.state = 'playing';
       this.lockPointer();
@@ -310,7 +354,7 @@ const Game = {
     this.state = 'over';
     TouchCtl.release();
     this.won = !!win;
-    if (document.exitPointerLock) document.exitPointerLock();
+    this._releasePointer();
 
     const best = U.store('best') || { time: 0, level: 0, kills: 0 };
     if (this.time > (best.time || 0)) {
