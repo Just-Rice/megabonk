@@ -37,7 +37,9 @@ const Enemies = {
   init(scene) {
     this.scene = scene;
     this.list.length = 0;
-    this.pools = {};
+    // pools survive between runs: start() calls clear() and then init(), and
+    // dropping them here threw away every pooled mesh without disposing its
+    // geometry and materials (about 400 GPU geometries leaked per run)
     this.spawnTimer = 0;
     this.bossTimer = 180;
     this.bossIndex = 0;

@@ -34,6 +34,7 @@ const PostFX = {
     // half float keeps highlights above 1.0 so the bright pass has something
     // to actually bloom; 8 bit buffers clamp all the glow away
     this.hdrType = gl2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.gl2 = gl2;
     this.msaa = gl2 && GFX.q.msaa && !!THREE.WebGLMultisampleRenderTarget;
 
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -183,6 +184,9 @@ const PostFX = {
 
   setSize(w, h) {
     if (!this.ok) return;
+    // follow the current tier: MSAA used to stay as it was at boot, so ULTRA
+    // picked later never got it and an auto step down never shed it
+    this.msaa = this.gl2 && GFX.q.msaa && !!THREE.WebGLMultisampleRenderTarget;
     this.width = Math.max(2, w); this.height = Math.max(2, h);
     const hw = Math.max(2, Math.floor(w / 2)), hh = Math.max(2, Math.floor(h / 2));
     const qw = Math.max(2, Math.floor(w / 4)), qh = Math.max(2, Math.floor(h / 4));

@@ -104,7 +104,11 @@ const Weapons = {
     this.projectiles.length = 0;
     for (const p of this.enemyShots) { this.scene.remove(p.mesh); }
     this.enemyShots.length = 0;
-    for (const o of this.orbs) this.scene.remove(o.mesh);
+    for (const o of this.orbs) {
+      this.scene.remove(o.mesh);
+      o.mesh.geometry.dispose();
+      o.mesh.material.dispose();
+    }
     this.orbs.length = 0;
     for (const s of this.swings) this.scene.remove(s.mesh);
     this.swings.length = 0;
